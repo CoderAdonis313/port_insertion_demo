@@ -26,7 +26,8 @@ setup(
     },
     entry_points={
         "console_scripts": [
-            f'move_arm_node = {package_name}.move_arm_node:main'
+            f'move_arm_node = {package_name}.move_arm_node:main',
+            f'nav2_arm_node = {package_name}.nav2_arm_node:main'
         ],
     },
 )

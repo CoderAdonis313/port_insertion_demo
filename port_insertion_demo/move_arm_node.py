@@ -19,9 +19,9 @@ class MoveArmNode(Node):
         super().__init__(node_name="move_arm_node")
 
         self.obs_freq = 10
-        self.control_freq = 50
+        self.control_freq = 5
         self.finishFlag = False
-        self.action_angles = [-45, -45, 0, 0, 45, 90]
+        self.action_angles = [-75, -90, 90, -90, -90, 0]
         command_topic = "/joint_command"
         status_topic = "/joint_states"
         self.joint_state = None
@@ -34,11 +34,11 @@ class MoveArmNode(Node):
         self.joint_pub = self.create_publisher(
             msg_type=JointState,
             topic=command_topic,
-            qos_profile=10,
+            qos_profile=1,
         )
 
         self.joint_sub = self.create_subscription(
-            msg_type=JointState, topic=status_topic, qos_profile=10, callback=self.on_state
+            msg_type=JointState, topic=status_topic, qos_profile=1, callback=self.on_state
         )
         self.log_ = self.get_logger()
 
