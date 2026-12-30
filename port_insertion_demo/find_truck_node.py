@@ -1,4 +1,4 @@
-"""Find the truck with the depth camera.
+"""Find the truck or car with the depth camera.
 
     listens:   /camera/points
     publishes: /truck_box   (Marker: a box in the robot base frame, RViz can show it)
@@ -18,7 +18,7 @@ from port_insertion_demo.camera_tf import BASE, newest_with_tf, to_base
 MIN_RANGE = 0.28  # closer points are the gripper (also a real D435's shortest range)
 # Only look for the truck in this space, in metres from the robot base: x, y, z
 REGION_MIN = np.array([-1.5, 0.25, 0.05])  # beyond the arm, above the floor
-REGION_MAX = np.array([1.5, 1.6, 1.5])
+REGION_MAX = np.array([1.5, 1.6, 1.7])
 HIDDEN_DEPTH = 0.6  # the camera cannot see behind the truck's front, so assume it is solid
 MIN_POINTS = 200
 
