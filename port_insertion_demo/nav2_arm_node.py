@@ -27,7 +27,7 @@ class Nav2ArmNode(Node):
         self.control_freq = 50
         self.finish_flag = False
         self.started_moving_flag = False
-        self.action_position = [0.5, 0.2, 0.5]
+        self.action_position = [0.233, 0.276, 0.687]
         self.action_angles = None
         command_topic = "/joint_command"
         status_topic = "/joint_states"
