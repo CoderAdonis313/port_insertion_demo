@@ -1,0 +1,21 @@
+newmtl port_red
+Ka 1 1 1
+Kd 0.973 0.235 0.322
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl accent
+Ka 1 1 1
+Kd 0.978 0.701 0.221
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl metal
+Ka 1 1 1
+Kd 0.767 0.774 0.786
+Ks 0 0 0
+d 1
+illum 1
+
