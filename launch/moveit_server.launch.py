@@ -21,7 +21,7 @@ def generate_launch_description():
             Node(
                 package="robot_state_publisher",
                 executable="robot_state_publisher",
-                parameters=[cfg.robot_description, sim],
+                parameters=[cfg.robot_description, sim, {"publish_frequency": 100.0}],
             ),
             Node(
                 package="moveit_ros_move_group",
