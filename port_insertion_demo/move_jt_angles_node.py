@@ -14,7 +14,7 @@ ARM_JOINTS = [
 ]
 
 
-class MoveArmNode(Node):
+class MoveJTAnglesNode(Node):
     def __init__(self):
         super().__init__(node_name="move_arm_node")
 
@@ -69,7 +69,7 @@ class MoveArmNode(Node):
 
         move_msg = JointState()
         move_msg.name = ARM_JOINTS
-        move_msg.position = map(radians, self.action_angles)
+        move_msg.position = list(map(radians, self.action_angles))
 
         self.joint_pub.publish(move_msg)
         self.log_.info("Moved the joints", throttle_duration_sec=5.0)
@@ -77,7 +77,7 @@ class MoveArmNode(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = MoveArmNode()
+    node = MoveJTAnglesNode()
 
     try:
         while rclpy.ok() and node.finishFlag != True:
