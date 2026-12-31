@@ -26,11 +26,11 @@ setup(
     },
     entry_points={
         "console_scripts": [
-            f'move_arm_node = {package_name}.move_arm_node:main',
-            f'nav2_arm_node = {package_name}.nav2_arm_node:main',
-            f'find_truck_node = {package_name}.find_truck_node:main',
-            f'find_port_node = {package_name}.find_port_node:main',
-            f'port_demo_node = {package_name}.port_demo_node:main',
+            f"move_jt_angles_node = {package_name}.move_jt_angles_node:main",
+            f"move_jt_pos_node = {package_name}.move_jt_pos_node:main",
+            f"find_truck_node = {package_name}.find_truck_node:main",
+            f"find_port_node = {package_name}.find_port_node:main",
+            f"port_demo_node = {package_name}.port_demo_node:main",
         ],
     },
 )

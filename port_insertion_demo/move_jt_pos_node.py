@@ -2,8 +2,9 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from math import radians, degrees
-from moveit_msgs.srv import GetPositionFK, GetPositionIK, GetMotionPlan
+from moveit_msgs.srv import GetPositionIK
 from geometry_msgs.msg import PoseStamped
+from scipy.spatial.transform import Rotation
 
 ARM_JOINTS = [
     "shoulder_pan_joint",
@@ -19,7 +20,7 @@ TIP = "tool0"  # the flange
 SUCCESS = 1  # MoveIt's "it worked" code
 
 
-class Nav2ArmNode(Node):
+class MoveJTPosNode(Node):
     def __init__(self):
         super().__init__(node_name="move_arm_node")
 
@@ -34,6 +35,8 @@ class Nav2ArmNode(Node):
         self.joint_state = None
         self.DIST_TOLERANCE = 0.05
         self.ANG_TOLERANCE = radians(10)
+        self.DEFAULT_EFFECTOR_ORIENTATION = [0, 0, 90]
+
 
         self._timer = self.create_timer(
             timer_period_sec=1 / self.control_freq, callback=self.control_loop
@@ -94,7 +97,7 @@ class Nav2ArmNode(Node):
         req.ik_request.avoid_collisions = True
         req.ik_request.timeout.sec = 1
         # Send only the arm joints: the gripper joints crash move_group
-        current = dict(zip(self.joint_state.name, self.joint_state.position))
+        current = dict(zip(self.joint_state.name, self.joint_state.position)) # type: ignore
         req.ik_request.robot_state.joint_state.name = ARM_JOINTS
         req.ik_request.robot_state.joint_state.position = [current[j] for j in ARM_JOINTS]
 
@@ -122,6 +125,12 @@ class Nav2ArmNode(Node):
         action_pose.pose.position.x = self.action_position[0]
         action_pose.pose.position.y = self.action_position[1]
         action_pose.pose.position.z = self.action_position[2]
+        quats = Rotation.from_euler("xyz", self.DEFAULT_EFFECTOR_ORIENTATION, degrees=True).as_quat(canonical=True)
+        action_pose.pose.orientation.x = quats[0]
+        action_pose.pose.orientation.y = quats[1]
+        action_pose.pose.orientation.z = quats[2]
+        action_pose.pose.orientation.w = quats[3]
+
 
         self.action_angles = self.compute_ik(action_pose)
         if self.action_angles is not None:
@@ -147,7 +156,7 @@ class Nav2ArmNode(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = Nav2ArmNode()
+    node = MoveJTPosNode()
 
     try:
         while rclpy.ok() and node.finish_flag != True:
