@@ -1,2 +1,3 @@
 source /opt/ros/jazzy/setup.bash
-rviz2 --ros-args -p use_sim_time:=true
+cd "$(dirname "$0")"
+rviz2 -d ../bots_display.rviz --ros-args -p use_sim_time:=true

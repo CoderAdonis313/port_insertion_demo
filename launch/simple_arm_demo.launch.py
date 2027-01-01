@@ -21,6 +21,6 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        # move_arm_via_jt_angles
-        move_arm_via_jt_pos,
+        move_arm_via_jt_angles
+        # move_arm_via_jt_pos,
     ])

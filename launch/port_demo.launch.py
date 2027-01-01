@@ -42,6 +42,13 @@ def generate_launch_description():
         parameters=[{"use_sim_time": True}],
     )
 
+    frame_sender_node = Node(
+        package="port_insertion_demo",
+        executable="frame_sender_node",
+        output="screen",
+        parameters=[{"use_sim_time": True}],
+    )
+
     return LaunchDescription(
-        [camera_on_flange_node, find_port_node, find_truck_node, port_demo_node]
+        [camera_on_flange_node, find_port_node, find_truck_node, port_demo_node, frame_sender_node]
     )
