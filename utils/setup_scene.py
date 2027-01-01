@@ -2,7 +2,7 @@
 
 Two ways to use it:
   1. From a terminal (opens Isaac Sim with the scene ready):
-         conda activate env_isaacsim
+         conda activate isaac
          python ~/Dev/port-insertion-demo/sim/setup_scene.py
   2. Inside an open Isaac Sim: File > New, then Window > Script Editor,
      File > Open this file, and Run.

@@ -1,6 +1,6 @@
 """Open the port demo scene and the joint sliders window.
 
-    conda activate env_isaacsim
+    conda activate isaac
     isaacsim --exec ~/Dev/ros2_codes/port_ws/src/port_insertion_demo/utils/open_port_demo.py
 
 Or run it from Window > Script Editor in an open Isaac Sim (save your scene first).
