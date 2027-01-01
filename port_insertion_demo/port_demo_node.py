@@ -1,4 +1,9 @@
-"""Plan and move the arm: look at the truck, go around it, stop facing the port.
+"""Plan and move the arm: look from far, find the port, lock its pose, move to it.
+
+    1. go to VIEW, a safe pose far from the car
+    2. turn the wrist slowly until find_port_node reports the port
+    3. hold still: if the pose stays the same for 5 seconds, lock it (a snapshot)
+    4. plan around the car to a pose in front of the port, then move straight in
 
     listens:   /truck_box (find_truck_node), /port_pose (find_port_node), /joint_states
     publishes: /joint_command
@@ -38,16 +43,30 @@ TIP = "tool0"
 SUCCESS = 1
 
 # Arm poses in degrees
-LOOK = [-74, -59, 55, -176, 74, 0]  # the camera faces the truck
-START = [0, -70, 90, -110, -90, 0]  # one side of the truck
-GOAL = [170, -70, 90, -110, -90, 0]  # other side: a straight swing would hit the truck
+VIEW = [119, -154, 38, -64, -90, 180]  # safe, far from the car, camera facing it
+WRIST_2 = 4  # index of wrist_2_joint: turning it pans the camera
 
-MARGIN = 0.05  # extra space around the truck, in metres
+# Scan: turn wrist_2 to these angles from VIEW, in order, until the port is seen
+SCAN_OFFSETS = [0, -15, -45]  # degrees
+SCAN_SPEED = 10.0  # degrees a second
+# Lock: the port's pose must stay the same this long while the arm holds still
+SETTLE_SECONDS = 1.0
+HOLD_SECONDS = 10.0
+MIN_POSES = 5
+MAX_SPREAD = 0.05  # metres: MegaPose jitters at this distance; the median is used
+MAX_TILT = 15.0  # degrees
+LOCK_TRIES = 6  # holds at one spot before turning on
+SCAN_ROUNDS = 3  # full sweeps before giving up
+
+# Approach, in metres
+GRIPPER_LENGTH = 0.16  # flange to fingertips
+GAP = 0.10  # fingertips stop this far from the port's face
+STRAIGHTS = [0.15, 0.10, 0.05, 0.0]  # length of the straight last part: the longest the arm can reach
+STRAIGHT_SPEED = 0.03  # metres a second
+STEP = 0.01  # the straight line is solved every centimetre
+
+MARGIN = 0.05  # extra space around the car, in metres
 PLAN_TRIES = 10
-# Metres from the port to the flange, closest first. The gripper is about 0.16 long and must
-# stay outside the box around the truck, so a turned truck (bigger box) needs more room.
-STANDOFFS = [0.35, 0.40, 0.45, 0.10]
-
 
 
 class PortDemoNode(Node):
@@ -55,6 +74,8 @@ class PortDemoNode(Node):
         super().__init__("port_demo_node")
         self.angles = None  # measured, radians, ARM_JOINTS order
         self.latest = {}  # newest message on each topic
+        self.wrist_command = 0.0  # last wrist_2 angle sent during the scan
+        self.look_after = 0.0  # ignore port poses older than this
         self.log_ = self.get_logger()
         self.create_subscription(JointState, "/joint_states", self.on_state, 10)
         self.create_subscription(Marker, "/truck_box", self.on_truck, 10)
@@ -141,19 +162,117 @@ class PortDemoNode(Node):
         frame = marker.header.frame_id
         self.add_to_moveit(boxes=[self.box("truck", frame, centre - half, centre + half)])
 
-    def check_start(self):
-        """MoveIt cannot plan if the arm already touches something, so say what it touches."""
+    def is_valid(self, angles):
+        """Ask MoveIt whether the arm at these angles (radians) touches anything."""
         request = GetStateValidity.Request()
         request.group_name = GROUP
         request.robot_state.is_diff = True
-        request.robot_state.joint_state = JointState(name=ARM_JOINTS, position=self.angles)
+        request.robot_state.joint_state = JointState(name=ARM_JOINTS, position=list(angles))
         answer = self.ask(self.valid_client, request)
-        if not answer.valid:
-            touching = {f"{c.contact_body_1} and {c.contact_body_2}" for c in answer.contacts}
+        touching = {f"{c.contact_body_1} and {c.contact_body_2}" for c in answer.contacts}
+        return answer.valid, touching
+
+    def check_start(self):
+        """MoveIt cannot plan if the arm already touches something, so say what it touches."""
+        valid, touching = self.is_valid(self.angles)
+        if not valid:
             raise RuntimeError(f"Raise the arm with the sliders first, touching: {touching}")
 
+    # ---------------------------------------------------------------- find the port
+    def new_port_pose(self, after):
+        """The newest /port_pose if its picture was taken after this time, else None."""
+        msg = self.latest.get("/port_pose")
+        if msg and Time.from_msg(msg.header.stamp).nanoseconds * 1e-9 > after:
+            return msg
+        return None
+
+    def turn_until_seen(self, goal):
+        """Turn slowly towards goal (radians). True when the port is seen, False at the goal."""
+        command = np.array(self.angles)
+        command[WRIST_2] = self.wrist_command
+        last = self.now()
+        while abs(goal[WRIST_2] - command[WRIST_2]) > 1e-4:
+            rclpy.spin_once(self, timeout_sec=0.02)
+            now = self.now()
+            step = radians(SCAN_SPEED) * (now - last)
+            last = now
+            command[WRIST_2] += np.clip(goal[WRIST_2] - command[WRIST_2], -step, step)
+            self.wrist_command = command[WRIST_2]
+            self.joint_pub.publish(JointState(name=ARM_JOINTS, position=command.tolist()))
+            if self.new_port_pose(after=self.look_after):
+                return True
+        # At the goal: wait a little, the port may be in view from here
+        end = self.now() + 3.0
+        while self.now() < end:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.new_port_pose(after=self.look_after):
+                return True
+        return False
+
+    def lock_port(self):
+        """Hold still and collect poses. Return (centre, direction into the port) or None."""
+        start = self.now() + SETTLE_SECONDS
+        poses, last = [], None
+        while self.now() < start + HOLD_SECONDS:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            msg = self.new_port_pose(after=start)
+            if msg is not None and msg is not last:
+                last = msg
+                p, q = msg.pose.position, msg.pose.orientation
+                z = Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix()[:, 2]
+                poses.append([p.x, p.y, p.z, *z])
+        if len(poses) < MIN_POSES:
+            self.log_.info(f"Not locked: only {len(poses)} poses in {HOLD_SECONDS:.0f} s")
+            return None
+
+        poses = np.array(poses)
+        centre = np.median(poses[:, :3], axis=0)
+        z = np.median(poses[:, 3:], axis=0)
+        z /= np.linalg.norm(z)
+        # 9 poses in 10 must agree: MegaPose gives an odd one now and then
+        spread = np.percentile(np.linalg.norm(poses[:, :3] - centre, axis=1), 90)
+        tilt = np.percentile(np.degrees(np.arccos(np.clip(poses[:, 3:] @ z, -1, 1))), 90)
+        if spread > MAX_SPREAD or tilt > MAX_TILT:
+            self.log_.info(f"Not locked: poses differ by {spread * 100:.1f} cm, {tilt:.1f} deg")
+            return None
+        self.log_.info(
+            f"Port locked from {len(poses)} poses (within {spread * 1000:.1f} mm, {tilt:.1f} deg): "
+            f"centre {centre.round(3)}, facing {-z.round(3)}"
+        )
+        return centre, z
+
+    def scan_for_port(self):
+        """Turn wrist_2 slowly until the port is seen and its pose holds still. Returns the lock."""
+        home = np.array(self.angles)
+        self.wrist_command = home[WRIST_2]
+        self.look_after = self.now()
+        for offset in SCAN_OFFSETS * SCAN_ROUNDS:
+            goal = home.copy()
+            goal[WRIST_2] += radians(offset)
+            # Only turn as far as MoveIt says is free
+            free = self.wrist_command
+            for part in np.linspace(self.wrist_command, goal[WRIST_2], 7)[1:]:
+                check = home.copy()
+                check[WRIST_2] = part
+                valid, touching = self.is_valid(check)
+                if not valid:
+                    self.log_.info(f"Wrist turn limited, would touch: {touching}")
+                    break
+                free = part
+            goal[WRIST_2] = free
+            self.log_.info(f"Scanning: wrist_2 to {np.degrees(free):.0f} degrees")
+
+            while self.turn_until_seen(goal):
+                self.log_.info("Port seen, holding still")
+                for _ in range(LOCK_TRIES):
+                    port = self.lock_port()
+                    if port is not None:
+                        return port
+                self.look_after = self.now() + 1.0  # turn on a little before trying again
+        raise RuntimeError("No steady port pose. Is rt_live.py running, and can the camera see the port?")
+
     # ---------------------------------------------------------------- plan
-    def solve_ik(self, position, rotation, seed_degrees):
+    def solve_ik(self, position, rotation, seed_degrees, avoid_collisions=True):
         """Flange pose -> joint angles in degrees, or None."""
         pose = PoseStamped()
         pose.header.frame_id = BASE
@@ -166,7 +285,7 @@ class PortDemoNode(Node):
         r.group_name = GROUP
         r.ik_link_name = TIP
         r.pose_stamped = pose
-        r.avoid_collisions = True
+        r.avoid_collisions = avoid_collisions
         r.timeout.sec = 1
         r.robot_state.is_diff = True  # keep the gripper and camera boxes
         r.robot_state.joint_state = JointState(
@@ -179,26 +298,60 @@ class PortDemoNode(Node):
         angles = np.degrees([angles[j] for j in ARM_JOINTS])
         return (angles + 180) % 360 - 180  # the same pose with every joint within half a turn
 
-    def face_port(self, port):
-        """Joint angles that put the flange in front of the port, pointing at it."""
-        p, q = port.pose.position, port.pose.orientation
-        centre = np.array([p.x, p.y, p.z])
-        axes = Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix()  # z points into the port
+    def reach(self, position, axes):
+        """Nearest joint angles (degrees) that put the flange here, and the rotation used."""
         now = np.degrees(self.angles)
         half_turn = np.diag([-1.0, -1.0, 1.0])
-        for standoff in STANDOFFS:
-            position = centre - standoff * axes[:, 2]
-            answers = []
-            # The gripper may be either way up, and each pose has several solutions
-            for rotation in (axes, axes @ half_turn):
-                for seed in (now, LOOK):
-                    angles = self.solve_ik(position, rotation, seed)
-                    if angles is not None:
-                        answers.append(angles)
-            if answers:
-                self.log_.info(f"Stopping {standoff:.2f} m from the port")
-                return min(answers, key=lambda angles: np.abs(angles - now).max())  # nearest
-        raise RuntimeError("The arm cannot reach a pose in front of the port")
+        answers = []
+        # The gripper may be either way up, and each pose has several solutions
+        for rotation in (axes, axes @ half_turn):
+            for seed in (now, VIEW):
+                angles = self.solve_ik(position, rotation, seed)
+                if angles is not None:
+                    answers.append((angles, rotation))
+        if not answers:
+            return None
+        return min(answers, key=lambda answer: np.abs(answer[0] - now).max())
+
+    def straight_line(self, start, end, rotation):
+        """Joint angles (radians) every STEP metres along a straight line of the flange."""
+        count = max(int(np.linalg.norm(end - start) / STEP), 1)
+        path = [np.array(self.angles)]
+        for position in np.linspace(start, end, count + 1)[1:]:
+            # No collision check: the fingertips are meant to end close to the port
+            angles = self.solve_ik(position, rotation, np.degrees(path[-1]), avoid_collisions=False)
+            if angles is None:
+                raise RuntimeError("The arm cannot reach the port in a straight line")
+            angles = path[-1] + (np.radians(angles) - path[-1] + np.pi) % (2 * np.pi) - np.pi
+            if np.degrees(np.abs(angles - path[-1]).max()) > 15:
+                raise RuntimeError("The straight line needs a sudden joint jump, not moving")
+            path.append(angles)
+        return np.array(path)
+
+    def approach(self, centre, z):
+        """Plan around the car to a pose in front of the port, then move straight in."""
+        # The square face has no clear "up", so keep the gripper level: x right, y down
+        x = np.cross(z, [0.0, 0.0, 1.0])
+        x /= np.linalg.norm(x)
+        axes = np.column_stack([x, np.cross(z, x), z])
+        end = centre - (GRIPPER_LENGTH + GAP) * z
+
+        for straight in STRAIGHTS:
+            start = end - straight * z
+            answer = self.reach(start, axes)
+            if answer is not None:
+                break
+        else:
+            raise RuntimeError("The arm cannot reach a pose in front of the port")
+        angles, rotation = answer
+        self.go("in front of the port", angles)
+
+        if straight == 0.0:
+            return
+        path = self.straight_line(start, end, rotation)
+        times = np.linspace(0.0, np.linalg.norm(end - start) / STRAIGHT_SPEED, len(path))
+        self.log_.info(f"Moving straight in: {np.linalg.norm(end - start) * 100:.0f} cm")
+        self.follow(times, path)
 
     def plan(self, goal_degrees):
         request = GetMotionPlan.Request()
@@ -231,13 +384,8 @@ class PortDemoNode(Node):
         raise RuntimeError(f"No path found, code: {answer.error_code.val}")
 
     # ---------------------------------------------------------------- move
-    def follow(self, trajectory):
-        """Send the planned angles at the planned times, then check that the arm arrived."""
-        times = [p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in trajectory.points]
-        path = np.array([p.positions for p in trajectory.points])
-        order = [trajectory.joint_names.index(j) for j in ARM_JOINTS]
-        path = path[:, order]
-
+    def follow(self, times, path):
+        """Send the angles (radians, one row per time) on time, then check that the arm arrived."""
         start = self.now()
         while self.now() - start < times[-1] + 1.0:  # 1 s extra to settle
             t = self.now() - start
@@ -252,7 +400,10 @@ class PortDemoNode(Node):
     def go(self, name, goal_degrees):
         trajectory = self.plan(goal_degrees)
         self.log_.info(f"Moving to {name}: {len(trajectory.points)} waypoints")
-        self.follow(trajectory)
+        times = [p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in trajectory.points]
+        path = np.array([p.positions for p in trajectory.points])
+        order = [trajectory.joint_names.index(j) for j in ARM_JOINTS]
+        self.follow(times, path[:, order])
 
 
 def main(args=None):
@@ -264,17 +415,12 @@ def main(args=None):
 
         node.add_fixed_boxes()
         node.check_start()
-        node.go("LOOK", LOOK)
-        node.add_truck(node.wait_for("/truck_box"))
-        port = node.wait_for("/port_pose")
+        node.go("VIEW", VIEW)
+        centre, z = node.scan_for_port()  # a snapshot: /port_pose is not used after this
 
-        node.go("START", START)
-        node.go("GOAL", GOAL)  # around the truck
-        node.go("the port", node.face_port(port))
-
-        port = node.wait_for("/port_pose")  # closer now, so more accurate
-        node.go("the port, corrected", node.face_port(port))
-        node.log_.info("Done: facing the port")
+        node.add_truck(node.wait_for("/truck_box"))  # the car, seen from here
+        node.approach(centre, z)
+        node.log_.info(f"Docked to the port: fingertips {GAP * 100:.0f} cm from its face")
     except RuntimeError as e:
         node.log_.error(str(e))
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):

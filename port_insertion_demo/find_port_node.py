@@ -22,7 +22,7 @@ from tf2_ros import Buffer, TransformListener
 from port_insertion_demo.camera_tf import BASE, newest_with_tf, to_base
 
 PICTURE = Path(__file__).resolve().parent.parent / "scenes/textures/ev_charging_port.png"
-PORT_WIDTH, PORT_HEIGHT = 0.140, 0.126  # metres, measured on the real object
+PORT_WIDTH, PORT_HEIGHT = 0.126, 0.117  # metres, size of the picture on the car
 ENLARGE = 1.5  # more finds smaller ports, but is slower
 MIN_MATCHES = 15  # fewer than this is not trusted
 MIN_DEPTH_POINTS = 50
