@@ -31,6 +31,7 @@ setup(
             f"find_truck_node = {package_name}.find_truck_node:main",
             f"find_port_node = {package_name}.find_port_node:main",
             f"port_demo_node = {package_name}.port_demo_node:main",
+            f"detect_contact_node = {package_name}.detect_contact_node:main"
         ],
     },
 )
